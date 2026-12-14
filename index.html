@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABC 近似貝氏計算 ABC Inference Lab｜SMC-ABC 無概似推論</title>
+<style>
+:root{--bg:#10131f;--card:#1a1e30;--card2:#20263e;--ink:#eceef8;--mut:#a3aac4;--acc:#8b9cf9;--acc2:#ffd166;--acc3:#6ee7b7;--line:#303757;--good:#7ee787;--bad:#ff7b72}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1100px 500px at 10% -10%,#2c3560 0,var(--bg) 55%);color:var(--ink);line-height:1.55}
+.wrap{max-width:1060px;margin:0 auto;padding:18px 14px 40px}
+header{padding:22px 4px 8px}.kicker{color:var(--acc);letter-spacing:.18em;font-size:.78rem;font-weight:700}
+h1{margin:.25em 0 .15em;font-size:clamp(1.7rem,5.5vw,2.6rem);line-height:1.15}
+h1 .en{color:var(--mut);font-size:.52em;font-weight:600;display:block;margin-top:.2em}
+.lede{color:var(--mut);max-width:46em;margin:.4em 0 0}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.card h2{margin:0 0 10px;font-size:1.08rem}.card h2 .tag{color:var(--acc);font-size:.78rem;letter-spacing:.1em;margin-right:.5em}
+.grid{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.grid.c2{grid-template-columns:1fr 1fr}.grid.c3{grid-template-columns:repeat(3,1fr)}}
+label.ctl{display:block;font-size:.86rem;color:var(--mut);margin:10px 0 2px}
+label.ctl b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+select,input[type=number]{width:100%;padding:9px;border-radius:10px;border:1px solid var(--line);background:#12162a;color:var(--ink);font-size:1rem}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{appearance:none;border:1px solid var(--line);background:#262e52;color:var(--ink);padding:10px 16px;border-radius:999px;font-size:.95rem;cursor:pointer;min-height:44px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#10142e;font-weight:700;border-color:transparent}
+button[aria-pressed=true]{background:var(--acc2);color:#2b1d00;font-weight:700;border-color:transparent}
+canvas{display:block;width:100%;height:auto;background:#0d1020;border:1px solid var(--line);border-radius:12px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.82rem;color:var(--mut);margin:8px 2px 0}
+.sw{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:#12162a;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stat .v{font-size:1.22rem;font-weight:800;font-variant-numeric:tabular-nums}
+.stat .k{font-size:.76rem;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}.scroll{overflow-x:auto}
+.note{font-size:.86rem;color:var(--mut)}.note b{color:var(--ink)}
+.formula{background:#12162a;border:1px solid var(--line);border-radius:12px;padding:10px 14px;overflow-x:auto;white-space:nowrap;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem;margin:8px 0}
+footer{color:var(--mut);font-size:.82rem;border-top:1px solid var(--line);margin-top:26px;padding-top:14px}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;border:1px solid var(--line);font-size:.78rem;color:var(--mut)}
+.ok{color:var(--good)}.warn{color:var(--acc2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="kicker">STATISTICS LAB · 628</div>
+  <h1>ABC 近似貝氏計算<span class="en">ABC Inference Lab — Likelihood-Free SMC-ABC</span></h1>
+  <p class="lede">當概似函數寫不出來（或太貴），就<b>模擬</b>：從先驗抽參數、跑模擬器、只保留摘要統計量與觀測夠接近的粒子。
+  <b>SMC-ABC</b> 用一串遞減的容忍度 ε 把粒子群逐步推向後驗。難處在<b>摘要統計量選得夠不夠</b>（不足則參數不可識別），
+  以及<b>粒子重加權退化</b>（ESS 崩塌）——本頁讓你親手把兩者弄壞、再修好。</p>
+</header>
+
+<section class="card">
+  <h2><span class="tag">SIMULATOR</span>模擬器與「真」參數（教學模型 · 合成觀測）</h2>
+  <div class="btnrow" id="models" role="group" aria-label="模擬器模型">
+    <button data-model="normal" aria-pressed="true">常態 N(μ, σ²)</button>
+    <button data-model="ar1" aria-pressed="false">AR(1) 時間序列</button>
+    <button data-model="mixture" aria-pressed="false">雙峰混合</button>
+  </div>
+  <div class="grid c3">
+    <div><label class="ctl" for="true1"><span id="true1-label">真 μ</span> <b id="true1-v"></b></label>
+      <input type="range" id="true1" min="-2.5" max="2.5" step="0.05" value="1"></div>
+    <div><label class="ctl" for="true2"><span id="true2-label">真 σ</span> <b id="true2-v"></b></label>
+      <input type="range" id="true2" min="0.3" max="3" step="0.05" value="1.2"></div>
+    <div><label class="ctl" for="nobs">觀測樣本數 n <b id="nobs-v"></b></label>
+      <input type="range" id="nobs" min="50" max="400" step="10" value="200"></div>
+  </div>
+  <div class="grid c3">
+    <div><label class="ctl" for="seed">隨機種子</label><input type="number" id="seed" value="7" min="1" max="999999"></div>
+    <div class="btnrow" style="align-items:end"><button id="regen">重新產生觀測資料</button></div>
+    <div class="btnrow" style="align-items:end"><span class="pill" id="obs-pill"></span></div>
+  </div>
+  <p class="note">觀測資料為<b>合成範例</b>；ABC 推論時<b>不使用</b>概似、也不知道真參數（真值只在圖上以黃色十字對照）。
+  常態模型其實有解析概似，放在這裡是為了讓你驗證 ABC 後驗是否靠譜；AR(1) 與混合模型則示範摘要選擇的後果。</p>
+</section>
+
+<section class="card">
+  <h2><span class="tag">ABC DESIGN</span>摘要統計量與 SMC 排程</h2>
+  <div class="btnrow" id="summaries" role="group" aria-label="摘要統計量集合">
+    <button data-set="insufficient" aria-pressed="false">不足：只有平均</button>
+    <button data-set="basic" aria-pressed="false">基本：平均＋標準差</button>
+    <button data-set="rich" aria-pressed="true">豐富：矩＋分位數（AR 另加自相關）</button>
+  </div>
+  <p class="note" id="summary-note"></p>
+  <div class="grid c3">
+    <div><label class="ctl" for="particles">粒子數 N <b id="particles-v"></b></label>
+      <input type="range" id="particles" min="200" max="2000" step="100" value="800"></div>
+    <div><label class="ctl" for="generations">SMC 世代數 <b id="generations-v"></b></label>
+      <input type="range" id="generations" min="2" max="10" step="1" value="6"></div>
+    <div><label class="ctl" for="alpha">ε 分位排程 α（越小降越快）<b id="alpha-v"></b></label>
+      <input type="range" id="alpha" min="0.25" max="0.85" step="0.05" value="0.5"></div>
+    <div><label class="ctl" for="kernel">擾動核寬度倍率 <b id="kernel-v"></b></label>
+      <input type="range" id="kernel" min="0.4" max="2.2" step="0.1" value="1"></div>
+    <div class="btnrow" style="align-items:end"><button class="primary" id="run">執行 SMC-ABC</button></div>
+    <div class="btnrow" style="align-items:end"><span class="pill" id="run-pill">尚未執行</span></div>
+  </div>
+  <p class="note">每代 ε<sub>t</sub> 取上一代距離的 α 分位數（容忍度排程）；新粒子由上一代加權抽樣＋高斯擾動核
+  （共變異 = 倍率² × 2Σ<sub>w</sub>）提出，距離 &lt; ε 才接受，並以重要性權重校正。
+  α 太小或核太窄 → 接受率暴跌、ESS 退化；α 太大 → ε 降不下來、後驗太寬。
+  最末代粒子再做 Beaumont 局部線性<b>迴歸調整</b> θ−(S<sub>sim</sub>−S<sub>obs</sub>)B，消除有限 ε 球的鬆弛
+  （與摘要無關的參數不會被調整變窄——不可識別就是不可識別）。</p>
+</section>
+
+<section class="card">
+  <h2><span class="tag">POSTERIOR</span>後驗粒子雲與邊際分布</h2>
+  <div class="grid c2">
+    <div><canvas id="cv-scatter" width="500" height="380" aria-label="後驗粒子散佈圖"></canvas>
+      <div class="legend"><span><i class="sw" style="background:var(--acc)"></i>後驗粒子（亮度∝權重）</span>
+      <span><i class="sw" style="background:var(--acc2)"></i>真參數（範例答案）</span></div></div>
+    <div><canvas id="cv-marg" width="500" height="380" aria-label="邊際後驗直方圖"></canvas>
+      <div class="legend"><span>加權邊際直方圖；黃線＝真值，綠線＝後驗平均，底紋＝90% 可信區間</span></div></div>
+  </div>
+  <div class="stats" id="stats" style="margin-top:14px"></div>
+</section>
+
+<div class="grid c2">
+  <section class="card">
+    <h2><span class="tag">SCHEDULE</span>ε 排程 · ESS · 接受率</h2>
+    <canvas id="cv-sched" width="500" height="300" aria-label="SMC 世代診斷圖"></canvas>
+    <p class="note">ε（紫，log 尺度）應穩定下降；ESS（綠，佔 N 比例）若崩向 0 代表少數粒子壟斷權重（退化）；
+    接受率（黃）太低代表排程太激進或擾動核不合適。ESS &lt; N/2 本頁會亮警示。</p>
+  </section>
+  <section class="card">
+    <h2><span class="tag">PPC</span>後驗預測檢查</h2>
+    <canvas id="cv-ppc" width="500" height="300" aria-label="後驗預測直方圖"></canvas>
+    <div class="legend"><span><i class="sw" style="background:var(--acc2)"></i>觀測資料</span>
+    <span><i class="sw" style="background:var(--acc3)"></i>後驗預測複本（示意）</span></div>
+    <p class="note" id="ppc-note">自後驗抽參數再模擬一組資料與觀測疊圖。若摘要不足，複本可能「平均對了、形狀全錯」——
+    這正是摘要選擇的代價，PPC 是抓它的工具。</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2><span class="tag">DETAIL</span>逐代明細</h2>
+  <div class="scroll"><table id="tbl">
+    <thead><tr><th>世代</th><th>ε</th><th>ESS</th><th>ESS/N</th><th>接受率</th><th>嘗試次數</th><th id="th-m1">平均 θ₁</th><th id="th-m2">平均 θ₂</th></tr></thead>
+    <tbody></tbody></table></div>
+</section>
+
+<section class="card">
+  <h2><span class="tag">THEORY</span>原理速記</h2>
+  <div class="formula">π<sub>ABC</sub>(θ | S(y<sub>obs</sub>)) ∝ π(θ) · P( ρ(S(y<sub>sim</sub>), S(y<sub>obs</sub>)) &lt; ε | θ )</div>
+  <p class="note">ε→0 且 S 為充分統計量時 ABC 後驗 → 真後驗；兩者任一不成立都有近似誤差。
+  距離 ρ 用各摘要的先驗預測標準差標準化，避免量綱大的摘要主導。</p>
+  <div class="formula">w<sub>i</sub> ∝ π(θ<sub>i</sub>) / Σ<sub>j</sub> w<sub>j</sub><sup>(t−1)</sup> K(θ<sub>i</sub> | θ<sub>j</sub><sup>(t−1)</sup>),&nbsp; ESS = 1 / Σ w<sub>i</sub>²</div>
+  <p class="note"><b>SMC-ABC</b>（Toni et al., 2009）：逐代降低 ε、以上一代粒子加權擾動提議、重要性權重校正。
+  權重越不均 ESS 越低；核太窄粒子擠成一團（後驗低估不確定性），核太寬接受率崩潰。
+  摘要太少（如只有平均）時 σ／φ／混合比例根本不可識別——後驗會誠實地停留在先驗寬度，這不是 bug，是資訊不存在。
+  迴歸調整（Beaumont et al., 2002）以加權嶺迴歸估計 θ 對標準化摘要的斜率 B，把每個粒子沿
+  (S<sub>sim</sub>−S<sub>obs</sub>) 方向拉回，近似 ε→0 的後驗；調整後粒子裁切回先驗盒。</p>
+  <p class="note">實務提醒：摘要維度增加會招致維度詛咒（距離集中、接受率暴跌），需在「充分性」與「可計算性」間取捨；
+  本頁三種摘要集就是這條光譜的示意（教學模型）。</p>
+</section>
+
+<footer>
+  <b>免責聲明</b>：本頁為非營利教育用途之教學模型，觀測與模擬皆為合成範例，先驗為均勻盒先驗、擾動核為高斯近似，
+  結果僅供學習與示意，不構成任何科學、醫療、金融或工程決策依據。正式推論請做收斂診斷、摘要充分性與敏感度分析。
+  <br>ABC Inference Lab — SMC-ABC · 單檔離線頁面，無外部資源。
+</footer>
+</div>
+
+<script>
+"use strict";
+/* ---------- seeded RNG ---------- */
+function makeRng(seed){
+  let a=(seed>>>0)||1,spare=null;
+  function next(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}
+  next.normal=function(){if(spare!==null){const v=spare;spare=null;return v;}
+    let u=0,v=0,s=0;do{u=next()*2-1;v=next()*2-1;s=u*u+v*v;}while(s>=1||s===0);
+    const m=Math.sqrt(-2*Math.log(s)/s);spare=v*m;return u*m;};
+  return next;
+}
+/* ---------- simulators (likelihood never used by ABC) ---------- */
+const MODELS={
+  normal:{label:"常態",names:["μ","σ"],prior:[[-3,3],[0.2,3]],truth:[1,1.2],
+    sliders:[[-2.5,2.5],[0.3,3]]},
+  ar1:{label:"AR(1)",names:["φ","σ_ε"],prior:[[-0.95,0.95],[0.2,2.5]],truth:[0.7,0.8],
+    sliders:[[-0.9,0.95],[0.3,2.5]]},
+  mixture:{label:"雙峰混合",names:["w","Δ"],prior:[[0.05,0.95],[0,4.5]],truth:[0.35,2.6],
+    sliders:[[0.05,0.95],[0,4.5]]}
+};
+function simulate(model,theta,n,rng){
+  const y=new Array(n);
+  if(model==="normal"){for(let i=0;i<n;i++)y[i]=theta[0]+theta[1]*rng.normal();}
+  else if(model==="ar1"){
+    let x=0;const burn=100;
+    for(let i=0;i<burn+n;i++){x=theta[0]*x+theta[1]*rng.normal();if(i>=burn)y[i-burn]=x;}
+  }else{ // mixture: w on N(-Δ/2,1), else N(+Δ/2,1)
+    for(let i=0;i<n;i++)y[i]=(rng()<theta[0]?-theta[1]/2:theta[1]/2)+rng.normal();
+  }
+  return y;
+}
+function inPrior(model,theta){
+  const p=MODELS[model].prior;
+  return theta[0]>=p[0][0]&&theta[0]<=p[0][1]&&theta[1]>=p[1][0]&&theta[1]<=p[1][1];
+}
+function samplePrior(model,rng){
+  const p=MODELS[model].prior;
+  return[p[0][0]+rng()*(p[0][1]-p[0][0]),p[1][0]+rng()*(p[1][1]-p[1][0])];
+}
+/* ---------- summary statistics ---------- */
+function basicStats(y){
+  const n=y.length;let m=0;for(const v of y)m+=v;m/=n;
+  let m2=0,m3=0,m4=0;for(const v of y){const d=v-m;m2+=d*d;m3+=d*d*d;m4+=d*d*d*d;}
+  m2/=n;m3/=n;m4/=n;const sd=Math.sqrt(m2);
+  const s=[...y].sort((a,b)=>a-b);
+  const q=p=>{const i=Math.min(n-1,Math.max(0,Math.floor(p*n)));return s[i];};
+  let lag1=0,lag2=0;
+  if(m2>0){let a1=0,a2=0;for(let i=1;i<n;i++)a1+=(y[i]-m)*(y[i-1]-m);
+    for(let i=2;i<n;i++)a2+=(y[i]-m)*(y[i-2]-m);lag1=a1/(n*m2);lag2=a2/(n*m2);}
+  return{mean:m,sd,skew:sd>0?m3/Math.pow(sd,3):0,kurt:m2>0?m4/(m2*m2)-3:0,
+    q10:q(0.1),q50:q(0.5),q90:q(0.9),iqr:q(0.75)-q(0.25),lag1,lag2};
+}
+function summaryNames(model,set){
+  if(set==="insufficient")return["mean"];
+  if(set==="basic")return["mean","sd"];
+  return model==="ar1"?["mean","sd","lag1","lag2","q10","q90"]
+                     :["mean","sd","skew","iqr","q10","q50","q90"];
+}
+function summaries(model,set,y){
+  const st=basicStats(y);
+  return summaryNames(model,set).map(k=>st[k]);
+}
+function distance(a,b,scales){
+  let s=0;for(let i=0;i<a.length;i++){const d=(a[i]-b[i])/scales[i];s+=d*d;}
+  return Math.sqrt(s/a.length);
+}
+/* ---------- weighted particle helpers ---------- */
+function ess(weights){let s=0;for(const w of weights)s+=w*w;return s>0?1/s:0;}
+function weightedMean(particles,weights){
+  const m=[0,0];particles.forEach((p,i)=>{m[0]+=weights[i]*p[0];m[1]+=weights[i]*p[1];});return m;
+}
+function weightedCov(particles,weights,mean){
+  mean=mean||weightedMean(particles,weights);
+  let c00=0,c01=0,c11=0;
+  particles.forEach((p,i)=>{const d0=p[0]-mean[0],d1=p[1]-mean[1];
+    c00+=weights[i]*d0*d0;c01+=weights[i]*d0*d1;c11+=weights[i]*d1*d1;});
+  return[[c00,c01],[c01,c11]];
+}
+function weightedQuantile(values,weights,q){
+  const idx=values.map((v,i)=>i).sort((a,b)=>values[a]-values[b]);
+  let acc=0;for(const i of idx){acc+=weights[i];if(acc>=q)return values[i];}
+  return values[idx[idx.length-1]];
+}
+function quantile(sorted,q){
+  if(!sorted.length)return NaN;
+  const i=Math.min(sorted.length-1,Math.max(0,Math.floor(q*sorted.length)));
+  return sorted[i];
+}
+function cholesky2(cov){
+  const a=Math.max(1e-12,cov[0][0]),b=cov[0][1],c=Math.max(1e-12,cov[1][1]);
+  const l00=Math.sqrt(a),l10=b/l00,l11=Math.sqrt(Math.max(1e-12,c-l10*l10));
+  return[[l00,0],[l10,l11]];
+}
+function mvnLogPdf(x,mean,cov){
+  const det=cov[0][0]*cov[1][1]-cov[0][1]*cov[1][0];
+  if(!(det>0))return -Infinity;
+  const d0=x[0]-mean[0],d1=x[1]-mean[1];
+  const quad=(cov[1][1]*d0*d0-2*cov[0][1]*d0*d1+cov[0][0]*d1*d1)/det;
+  return -Math.log(2*Math.PI)-0.5*Math.log(det)-0.5*quad;
+}
+function invertMatrix(A){
+  const n=A.length,M=A.map((row,i)=>[...row,...Array.from({length:n},(_,j)=>i===j?1:0)]);
+  for(let col=0;col<n;col++){
+    let piv=col;for(let r=col+1;r<n;r++)if(Math.abs(M[r][col])>Math.abs(M[piv][col]))piv=r;
+    if(Math.abs(M[piv][col])<1e-14)return null;
+    [M[col],M[piv]]=[M[piv],M[col]];
+    const d=M[col][col];for(let j=0;j<2*n;j++)M[col][j]/=d;
+    for(let r=0;r<n;r++){if(r===col)continue;const f=M[r][col];
+      for(let j=0;j<2*n;j++)M[r][j]-=f*M[col][j];}
+  }
+  return M.map(row=>row.slice(n));
+}
+/* Local-linear regression adjustment (Beaumont, Zhang & Balding 2002):
+   theta_adj = theta - (S_sim - S_obs) B, B = weighted ridge slope of theta on
+   standardized summaries. Removes the slack left by a finite epsilon ball;
+   parameters uncorrelated with the summaries (unidentified) stay wide. */
+function regressionAdjust(particles,weights,simSummaries,obsS,scales,model){
+  const N=particles.length,dim=obsS.length;
+  const X=simSummaries.map(s=>s.map((v,j)=>(v-obsS[j])/scales[j]));
+  const xMean=new Array(dim).fill(0),tMean=weightedMean(particles,weights);
+  X.forEach((x,i)=>x.forEach((v,j)=>xMean[j]+=weights[i]*v));
+  const XtWX=Array.from({length:dim},()=>new Array(dim).fill(0));
+  const XtWT=Array.from({length:dim},()=>[0,0]);
+  for(let i=0;i<N;i++){
+    const xc=X[i].map((v,j)=>v-xMean[j]),tc=[particles[i][0]-tMean[0],particles[i][1]-tMean[1]];
+    for(let a=0;a<dim;a++){
+      for(let b=0;b<dim;b++)XtWX[a][b]+=weights[i]*xc[a]*xc[b];
+      XtWT[a][0]+=weights[i]*xc[a]*tc[0];XtWT[a][1]+=weights[i]*xc[a]*tc[1];
+    }
+  }
+  let trace=0;for(let a=0;a<dim;a++)trace+=XtWX[a][a];
+  const ridge=1e-3*trace/dim+1e-9;
+  for(let a=0;a<dim;a++)XtWX[a][a]+=ridge;
+  const inv=invertMatrix(XtWX);
+  if(!inv)return particles.map(p=>p.slice());
+  const B=inv.map(row=>[0,1].map(k=>row.reduce((s,v,a)=>s+v*XtWT[a][k],0)));
+  const pr=model?MODELS[model].prior:null;
+  return particles.map((p,i)=>{
+    const adj=[0,1].map(k=>p[k]-X[i].reduce((s,v,a)=>s+v*B[a][k],0));
+    if(pr)for(let k=0;k<2;k++)adj[k]=Math.min(pr[k][1],Math.max(pr[k][0],adj[k]));
+    return adj;
+  });
+}
+/* ---------- SMC-ABC (Toni et al. 2009), pure function ---------- */
+function runSMC(cfg){
+  const model=cfg.model,set=cfg.summarySet,yObs=cfg.yObs,N=cfg.N,
+        G=cfg.generations,alpha=cfg.alpha,kernelScale=cfg.kernelScale==null?1:cfg.kernelScale;
+  const rng=makeRng(cfg.seed),n=yObs.length;
+  const obsS=summaries(model,set,yObs),names=summaryNames(model,set);
+  let totalSims=0;
+  // pilot: summary scales from prior predictive
+  const pilot=300,pilotS=[];
+  for(let i=0;i<pilot;i++){pilotS.push(summaries(model,set,simulate(model,samplePrior(model,rng),n,rng)));totalSims++;}
+  const scales=names.map((_,j)=>{
+    const vals=pilotS.map(s=>s[j]),m=vals.reduce((a,b)=>a+b,0)/vals.length;
+    const sd=Math.sqrt(vals.reduce((a,b)=>a+(b-m)*(b-m),0)/vals.length);
+    return Math.max(1e-6,sd);
+  });
+  const history=[];let particles=null,weights=null,distances=null,simSummaries=null;
+  for(let gen=0;gen<G;gen++){
+    let epsilon,attempts=0,relaxed=false;
+    const newP=[],newD=[],newS=[];
+    if(gen===0){
+      // rejection ABC from prior; epsilon = alpha-quantile of a first batch,
+      // then keep sampling until N accepted (batch itself seeds the pool)
+      const pool=[];
+      for(let i=0;i<N;i++){const th=samplePrior(model,rng);
+        const sm=summaries(model,set,simulate(model,th,n,rng));
+        const d=distance(sm,obsS,scales);
+        totalSims++;attempts++;pool.push({th,d,sm});}
+      epsilon=quantile(pool.map(p=>p.d).sort((a,b)=>a-b),Math.max(alpha,0.2));
+      for(const p of pool)if(p.d<epsilon){newP.push(p.th);newD.push(p.d);newS.push(p.sm);}
+      const cap=200*N;
+      while(newP.length<N&&attempts<cap){
+        const th=samplePrior(model,rng);
+        const sm=summaries(model,set,simulate(model,th,n,rng));
+        const d=distance(sm,obsS,scales);
+        totalSims++;attempts++;
+        if(d<epsilon){newP.push(th);newD.push(d);newS.push(sm);}
+      }
+      if(newP.length<N){ // relax: fill with closest pool members
+        relaxed=true;
+        pool.sort((a,b)=>a.d-b.d);
+        for(const p of pool){if(newP.length>=N)break;newP.push(p.th);newD.push(p.d);newS.push(p.sm);}
+        epsilon=Math.max(...newD);
+      }
+      particles=newP.slice(0,N);distances=newD.slice(0,N);simSummaries=newS.slice(0,N);
+      weights=new Array(N).fill(1/N);
+    }else{
+      epsilon=quantile([...distances].sort((a,b)=>a-b),alpha);
+      const mean=weightedMean(particles,weights);
+      const cov=weightedCov(particles,weights,mean);
+      const kCov=[[2*kernelScale*kernelScale*cov[0][0],2*kernelScale*kernelScale*cov[0][1]],
+                  [2*kernelScale*kernelScale*cov[1][0],2*kernelScale*kernelScale*cov[1][1]]];
+      const L=cholesky2(kCov);
+      // cumulative weights for ancestor sampling
+      const cum=[];let acc=0;for(const w of weights){acc+=w;cum.push(acc);}
+      const drawAncestor=()=>{const u=rng();let lo=0,hi=N-1;
+        while(lo<hi){const mid=(lo+hi)>>1;if(cum[mid]<u)lo=mid+1;else hi=mid;}return lo;};
+      const candidates=[];
+      const cap=200*N;
+      while(newP.length<N&&attempts<cap){
+        attempts++;
+        const anc=particles[drawAncestor()];
+        const z0=rng.normal(),z1=rng.normal();
+        const th=[anc[0]+L[0][0]*z0,anc[1]+L[1][0]*z0+L[1][1]*z1];
+        if(!inPrior(model,th))continue;
+        const sm=summaries(model,set,simulate(model,th,n,rng));
+        const d=distance(sm,obsS,scales);
+        totalSims++;
+        if(d<epsilon){newP.push(th);newD.push(d);newS.push(sm);}
+        else if(candidates.length<4*N)candidates.push({th,d,sm});
+      }
+      if(newP.length<N){
+        relaxed=true;candidates.sort((a,b)=>a.d-b.d);
+        for(const c of candidates){if(newP.length>=N)break;newP.push(c.th);newD.push(c.d);newS.push(c.sm);}
+        epsilon=Math.max(epsilon,...newD);
+      }
+      // importance weights: uniform prior => w ∝ 1 / sum_j w_j K(theta_i|theta_j)
+      const newW=newP.map(th=>{
+        let denom=0;
+        for(let j=0;j<N;j++)denom+=weights[j]*Math.exp(mvnLogPdf(th,particles[j],kCov));
+        return denom>0?1/denom:0;
+      });
+      const sumW=newW.reduce((a,b)=>a+b,0)||1;
+      particles=newP;distances=newD;simSummaries=newS;weights=newW.map(w=>w/sumW);
+    }
+    const mean=weightedMean(particles,weights);
+    const cov=weightedCov(particles,weights,mean);
+    history.push({gen,epsilon,ess:ess(weights),acceptance:N/Math.max(1,attempts),
+      attempts,mean,sd:[Math.sqrt(cov[0][0]),Math.sqrt(cov[1][1])],relaxed});
+  }
+  const particlesRaw=particles;
+  particles=regressionAdjust(particlesRaw,weights,simSummaries,obsS,scales,model);
+  return{particles,particlesRaw,weights,distances,history,scales,summaryNames:names,
+    obsSummaries:obsS,simSummaries,totalSims};
+}
+function posteriorSummary(result){
+  const{particles,weights}=result,mean=weightedMean(particles,weights);
+  const cov=weightedCov(particles,weights,mean);
+  return[0,1].map(j=>{
+    const vals=particles.map(p=>p[j]);
+    return{mean:mean[j],sd:Math.sqrt(cov[j][j]),
+      lo:weightedQuantile(vals,weights,0.05),hi:weightedQuantile(vals,weights,0.95),
+      median:weightedQuantile(vals,weights,0.5)};
+  });
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={model:"normal",set:"rich",yObs:[],truth:[1,1.2],result:null,ppc:null};
+function ctxOf(id){const c=$(id);if(!c)return null;try{return c.getContext("2d");}catch(e){return null;}}
+function fmt(x,d){return x==null||!isFinite(x)?"—":Number(x).toFixed(d==null?2:d);}
+function syncModelUI(){
+  const m=MODELS[state.model];
+  $("true1-label").textContent="真 "+m.names[0];$("true2-label").textContent="真 "+m.names[1];
+  [["true1",0],["true2",1]].forEach(([id,j])=>{
+    const el=$(id);el.min=m.sliders[j][0];el.max=m.sliders[j][1];el.value=m.truth[j];});
+  $("th-m1").textContent="平均 "+m.names[0];$("th-m2").textContent="平均 "+m.names[1];
+  updateSummaryNote();
+}
+function updateSummaryNote(){
+  const names=summaryNames(state.model,state.set);
+  const warn=state.set==="insufficient"
+    ?" ⚠ 只有平均：第二參數幾乎不可識別，後驗應接近先驗寬度。"
+    :state.set==="basic"?" 平均＋標準差：多數情形可識別，但形狀資訊（偏態／雙峰／自相關）被丟棄。"
+    :" 豐富摘要：接近充分，但維度高 → 距離集中、接受率下降。";
+  $("summary-note").innerHTML="目前摘要 S(y) = <b>"+names.join(", ")+"</b>（"+names.length+" 維）。"+warn;
+}
+function readControls(){
+  return{truth:[+$("true1").value,+$("true2").value],nobs:+$("nobs").value,
+    seed:Math.max(1,+$("seed").value||1),N:+$("particles").value,
+    generations:+$("generations").value,alpha:+$("alpha").value,kernel:+$("kernel").value};
+}
+function syncLabels(c){
+  $("true1-v").textContent=fmt(c.truth[0]);$("true2-v").textContent=fmt(c.truth[1]);
+  $("nobs-v").textContent=c.nobs;$("particles-v").textContent=c.N;
+  $("generations-v").textContent=c.generations;$("alpha-v").textContent=fmt(c.alpha);
+  $("kernel-v").textContent=fmt(c.kernel,1);
+}
+function regenerate(){
+  const c=readControls();syncLabels(c);state.truth=c.truth;
+  state.yObs=simulate(state.model,c.truth,c.nobs,makeRng(c.seed));
+  const st=basicStats(state.yObs);
+  $("obs-pill").textContent="觀測: 平均 "+fmt(st.mean)+" · sd "+fmt(st.sd)+" · lag1 "+fmt(st.lag1);
+  run();
+}
+function run(){
+  const c=readControls();syncLabels(c);
+  if(!state.yObs.length)return;
+  const t0=Date.now();
+  state.result=runSMC({model:state.model,summarySet:state.set,yObs:state.yObs,
+    N:c.N,generations:c.generations,alpha:c.alpha,kernelScale:c.kernel,seed:c.seed+1000});
+  // posterior predictive replicate
+  const rng=makeRng(c.seed+5555),{particles,weights}=state.result;
+  let u=rng(),acc=0,idx=0;
+  for(let i=0;i<weights.length;i++){acc+=weights[i];if(u<=acc){idx=i;break;}}
+  state.ppc=simulate(state.model,particles[idx],state.yObs.length,rng);
+  $("run-pill").textContent="完成："+state.result.totalSims.toLocaleString()+" 次模擬 · "+
+    fmt((Date.now()-t0)/1000,1)+" 秒";
+  drawAll();renderStats();renderTable();
+}
+function axes(g,W,H,pad){g.strokeStyle="#303757";g.lineWidth=1;g.beginPath();
+  g.moveTo(pad.l,pad.t);g.lineTo(pad.l,H-pad.b);g.lineTo(W-pad.r,H-pad.b);g.stroke();}
+function drawScatter(){
+  const g=ctxOf("cv-scatter");if(!g||!state.result)return;
+  const cv=$("cv-scatter"),W=cv.width,H=cv.height,pad={l:46,r:14,t:16,b:36};
+  const pr=MODELS[state.model].prior,names=MODELS[state.model].names;
+  const X=v=>pad.l+(W-pad.l-pad.r)*(v-pr[0][0])/(pr[0][1]-pr[0][0]);
+  const Y=v=>pad.t+(H-pad.t-pad.b)*(1-(v-pr[1][0])/(pr[1][1]-pr[1][0]));
+  g.clearRect(0,0,W,H);axes(g,W,H,pad);
+  const{particles,weights}=state.result,maxW=Math.max(...weights);
+  particles.forEach((p,i)=>{
+    g.fillStyle="rgba(139,156,249,"+(0.12+0.88*weights[i]/maxW).toFixed(3)+")";
+    g.beginPath();g.arc(X(p[0]),Y(p[1]),2.4,0,7);g.fill();});
+  // truth cross
+  const tx=X(state.truth[0]),ty=Y(state.truth[1]);
+  g.strokeStyle="#ffd166";g.lineWidth=2.4;g.beginPath();
+  g.moveTo(tx-9,ty);g.lineTo(tx+9,ty);g.moveTo(tx,ty-9);g.lineTo(tx,ty+9);g.stroke();
+  g.fillStyle="#a3aac4";g.font="12px system-ui";g.textAlign="center";
+  g.fillText(names[0]+" →",W/2,H-10);
+  g.save();g.translate(13,H/2);g.rotate(-Math.PI/2);g.fillText(names[1]+" →",0,0);g.restore();
+  g.textAlign="right";g.fillText(fmt(pr[1][1],1),pad.l-5,pad.t+10);g.fillText(fmt(pr[1][0],1),pad.l-5,H-pad.b);
+}
+function drawMarg(){
+  const g=ctxOf("cv-marg");if(!g||!state.result)return;
+  const cv=$("cv-marg"),W=cv.width,H=cv.height;
+  const{particles,weights}=state.result,post=posteriorSummary(state.result);
+  const names=MODELS[state.model].names,pr=MODELS[state.model].prior;
+  g.clearRect(0,0,W,H);
+  [0,1].forEach(j=>{
+    const top=j===0?18:H/2+14,hh=H/2-52,pad={l:46,r:14};
+    const bins=28,counts=new Array(bins).fill(0);
+    particles.forEach((p,i)=>{let b=Math.floor((p[j]-pr[j][0])/(pr[j][1]-pr[j][0])*bins);
+      b=Math.min(bins-1,Math.max(0,b));counts[b]+=weights[i];});
+    const maxC=Math.max(...counts,1e-9);
+    const X=v=>pad.l+(W-pad.l-pad.r)*(v-pr[j][0])/(pr[j][1]-pr[j][0]);
+    const bw=(W-pad.l-pad.r)/bins;
+    // CI band
+    g.fillStyle="rgba(110,231,183,.14)";
+    g.fillRect(X(post[j].lo),top,X(post[j].hi)-X(post[j].lo),hh);
+    counts.forEach((c,b)=>{const h=hh*c/maxC;
+      g.fillStyle="rgba(139,156,249,.85)";
+      g.fillRect(pad.l+b*bw+0.5,top+hh-h,bw-1,h);});
+    g.strokeStyle="#303757";g.beginPath();g.moveTo(pad.l,top+hh);g.lineTo(W-pad.r,top+hh);g.stroke();
+    g.strokeStyle="#ffd166";g.lineWidth=2.2;g.beginPath();
+    g.moveTo(X(state.truth[j]),top);g.lineTo(X(state.truth[j]),top+hh);g.stroke();
+    g.strokeStyle="#6ee7b7";g.beginPath();
+    g.moveTo(X(post[j].mean),top);g.lineTo(X(post[j].mean),top+hh);g.stroke();
+    g.fillStyle="#a3aac4";g.font="12px system-ui";g.textAlign="left";
+    g.fillText(names[j]+"  後驗平均 "+fmt(post[j].mean)+" ± "+fmt(post[j].sd)+
+      "  90% CI ["+fmt(post[j].lo)+", "+fmt(post[j].hi)+"]",pad.l,top+hh+18);
+  });
+}
+function drawSched(){
+  const g=ctxOf("cv-sched");if(!g||!state.result)return;
+  const cv=$("cv-sched"),W=cv.width,H=cv.height,pad={l:44,r:14,t:18,b:32};
+  const hist=state.result.history,N=+$("particles").value;
+  const X=i=>pad.l+(W-pad.l-pad.r)*(hist.length===1?0.5:i/(hist.length-1));
+  const logE=hist.map(h=>Math.log10(Math.max(1e-9,h.epsilon)));
+  const lo=Math.min(...logE),hi=Math.max(...logE),span=Math.max(0.3,hi-lo);
+  const YE=v=>pad.t+(H-pad.t-pad.b)*(1-(v-lo+0.15*span)/(span*1.3));
+  const Y01=v=>pad.t+(H-pad.t-pad.b)*(1-v);
+  g.clearRect(0,0,W,H);axes(g,W,H,pad);
+  const line=(vals,Y,color)=>{g.strokeStyle=color;g.lineWidth=2.2;g.beginPath();
+    vals.forEach((v,i)=>i?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v)));g.stroke();
+    g.fillStyle=color;vals.forEach((v,i)=>{g.beginPath();g.arc(X(i),Y(v),3.4,0,7);g.fill();});};
+  line(logE,YE,"#8b9cf9");
+  line(hist.map(h=>h.ess/N),Y01,"#6ee7b7");
+  line(hist.map(h=>Math.min(1,h.acceptance)),Y01,"#ffd166");
+  g.strokeStyle="rgba(255,123,114,.7)";g.setLineDash([5,4]);g.beginPath();
+  g.moveTo(pad.l,Y01(0.5));g.lineTo(W-pad.r,Y01(0.5));g.stroke();g.setLineDash([]);
+  g.fillStyle="#a3aac4";g.font="12px system-ui";g.textAlign="left";
+  g.fillText("ε (log₁₀, 紫)",pad.l+4,pad.t+2);
+  g.fillText("ESS/N (綠) · 接受率 (黃) · 紅虛線=ESS/N 0.5 警戒",pad.l+4,H-10);
+}
+function histogram(vals,lo,hi,bins){
+  const c=new Array(bins).fill(0);
+  for(const v of vals){let b=Math.floor((v-lo)/(hi-lo)*bins);
+    b=Math.min(bins-1,Math.max(0,b));c[b]++;}
+  return c.map(x=>x/vals.length);
+}
+function drawPPC(){
+  const g=ctxOf("cv-ppc");if(!g||!state.ppc)return;
+  const cv=$("cv-ppc"),W=cv.width,H=cv.height,pad={l:40,r:14,t:16,b:32};
+  const all=[...state.yObs,...state.ppc];
+  let lo=Math.min(...all),hi=Math.max(...all);const m=(hi-lo)*0.05+0.05;lo-=m;hi+=m;
+  const bins=26,a=histogram(state.yObs,lo,hi,bins),b=histogram(state.ppc,lo,hi,bins);
+  const maxC=Math.max(...a,...b,1e-9),bw=(W-pad.l-pad.r)/bins;
+  const Y=v=>pad.t+(H-pad.t-pad.b)*(1-v/(maxC*1.15));
+  g.clearRect(0,0,W,H);axes(g,W,H,pad);
+  for(let i=0;i<bins;i++){
+    g.fillStyle="rgba(255,209,102,.75)";
+    g.fillRect(pad.l+i*bw+1,Y(a[i]),bw/2-1,H-pad.b-Y(a[i]));
+    g.fillStyle="rgba(110,231,183,.75)";
+    g.fillRect(pad.l+i*bw+bw/2,Y(b[i]),bw/2-1,H-pad.b-Y(b[i]));}
+  g.fillStyle="#a3aac4";g.font="12px system-ui";g.textAlign="center";
+  g.fillText("y",W/2,H-10);
+  g.textAlign="left";g.fillText(fmt(lo,1),pad.l,H-10);
+  g.textAlign="right";g.fillText(fmt(hi,1),W-pad.r,H-10);
+  const so=basicStats(state.yObs),sp=basicStats(state.ppc);
+  $("ppc-note").innerHTML="觀測：平均 "+fmt(so.mean)+"、sd "+fmt(so.sd)+"、偏態 "+fmt(so.skew)+
+    "、lag1 "+fmt(so.lag1)+"；後驗複本（示意）：平均 "+fmt(sp.mean)+"、sd "+fmt(sp.sd)+
+    "、偏態 "+fmt(sp.skew)+"、lag1 "+fmt(sp.lag1)+"。摘要不足時複本可能平均對了、形狀全錯——PPC 是抓它的工具。";
+}
+function drawAll(){drawScatter();drawMarg();drawSched();drawPPC();}
+function statHTML(k,v){return '<div class="stat"><div class="v">'+v+'</div><div class="k">'+k+'</div></div>';}
+function renderStats(){
+  const r=state.result,post=posteriorSummary(r),names=MODELS[state.model].names;
+  const last=r.history[r.history.length-1],N=r.particles.length;
+  const essWarn=last.ess<N/2;
+  $("stats").innerHTML=
+    statHTML(names[0]+" 後驗平均 ± sd",fmt(post[0].mean)+" ± "+fmt(post[0].sd))+
+    statHTML(names[1]+" 後驗平均 ± sd",fmt(post[1].mean)+" ± "+fmt(post[1].sd))+
+    statHTML("真參數（範例）",fmt(state.truth[0])+", "+fmt(state.truth[1]))+
+    statHTML("最終 ε",fmt(last.epsilon,3))+
+    statHTML("最終 ESS",fmt(last.ess,0)+(essWarn?' <span class="warn">⚠ 退化</span>':' <span class="ok">✓</span>'))+
+    statHTML("ESS / N",fmt(last.ess/N))+
+    statHTML("末代接受率",fmt(last.acceptance*100,1)+"%")+
+    statHTML("總模擬次數",r.totalSims.toLocaleString());
+}
+function renderTable(){
+  $("tbl").querySelector("tbody").innerHTML=state.result.history.map(h=>
+    "<tr><td>第 "+h.gen+" 代"+(h.relaxed?"（放寬）":"")+"</td><td>"+fmt(h.epsilon,4)+
+    "</td><td>"+fmt(h.ess,0)+"</td><td>"+fmt(h.ess/state.result.particles.length)+
+    "</td><td>"+fmt(h.acceptance*100,1)+"%</td><td>"+h.attempts.toLocaleString()+
+    "</td><td>"+fmt(h.mean[0])+"</td><td>"+fmt(h.mean[1])+"</td></tr>").join("");
+}
+document.querySelectorAll("#models button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("#models button").forEach(x=>x.setAttribute("aria-pressed","false"));
+  b.setAttribute("aria-pressed","true");state.model=b.dataset.model;syncModelUI();regenerate();
+}));
+document.querySelectorAll("#summaries button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("#summaries button").forEach(x=>x.setAttribute("aria-pressed","false"));
+  b.setAttribute("aria-pressed","true");state.set=b.dataset.set;updateSummaryNote();run();
+}));
+$("regen").addEventListener("click",regenerate);
+$("run").addEventListener("click",run);
+["true1","true2","nobs"].forEach(id=>$(id).addEventListener("input",regenerate));
+$("seed").addEventListener("change",regenerate);
+["particles","generations","alpha","kernel"].forEach(id=>
+  $(id).addEventListener("input",()=>syncLabels(readControls())));
+syncModelUI();regenerate();
+
+window.__app={makeRng,MODELS,simulate,inPrior,samplePrior,basicStats,summaryNames,summaries,
+  distance,ess,weightedMean,weightedCov,weightedQuantile,quantile,cholesky2,mvnLogPdf,
+  runSMC,posteriorSummary,regressionAdjust,invertMatrix,state,regenerate,run};
+</script>
+</body>
+</html>
